@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: mess-gap
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    disk:
+      name: mess-gap-sqlite-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: /var/data/mess-gap.sqlite
+      - key: DEMO_MODE
+        value: "true"
+      - key: SWIGGY_MCP_ENABLED
+        value: "false"
+      - key: SESSION_SECRET
+        generateValue: true

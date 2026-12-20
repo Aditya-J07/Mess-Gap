@@ -32,6 +32,8 @@ describe('Production Swiggy API boundary', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    const demoDb = app.locals.demoDb as { close: () => void } | undefined;
+    demoDb?.close();
     db.close();
   });
 
@@ -50,6 +52,24 @@ describe('Production Swiggy API boundary', () => {
     const oauthStart = await agent.post('/api/swiggy/oauth/start');
     expect(oauthStart.status).toBe(503);
     expect(oauthStart.body.error).toBe('SWIGGY_MCP_UNAVAILABLE');
+  });
+
+  it('serves the existing Demo Mode separately with its own session cookie and demo API', async () => {
+    const mainAgent = request.agent(app);
+    const mainSession = await mainAgent.post('/api/session/bootstrap');
+    expect(mainSession.headers['set-cookie']?.[0]).toContain('mg_session=');
+
+    const demoAgent = request.agent(app);
+    const demoSession = await demoAgent.post('/demo/api/session/bootstrap');
+    expect(demoSession.status).toBe(200);
+    expect(demoSession.headers['set-cookie']?.[0]).toContain('mg_demo_session=');
+    expect(demoSession.headers['set-cookie']?.[0]).not.toContain('mg_session=');
+
+    const demoHealth = await demoAgent.get('/demo/api/health');
+    expect(demoHealth.body.demoMode).toBe(true);
+    const discovery = await demoAgent.get('/demo/api/food/discover');
+    expect(discovery.body.provider).toBe('demo');
+    expect(discovery.body.restaurants.length).toBeGreaterThan(0);
   });
 
   it('returns explicit service errors instead of simulated discovery or carts', async () => {

@@ -1,0 +1,233 @@
+openapi: 3.0.3
+info:
+  title: Mess Gap REST API
+  version: 1.0.0
+  description: Concept prototype for Swiggy Food for Thought 2.0.
+servers:
+  - url: /api
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        '200':
+          description: Service and SQLite status
+  /session/bootstrap:
+    post:
+      summary: Bootstrap or resume anonymous student session
+      responses:
+        '200':
+          description: Student profile and Swiggy MCP status
+  /session/onboarding:
+    post:
+      summary: Complete student onboarding
+      responses:
+        '200':
+          description: Updated student profile
+  /profile:
+    get:
+      summary: Get student profile
+      responses:
+        '200':
+          description: Profile details
+    put:
+      summary: Update student profile
+      responses:
+        '200':
+          description: Updated profile details
+  /mess-menu:
+    get:
+      summary: List mess menus
+      parameters:
+        - in: query
+          name: day
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Weekly or daily mess menus
+  /mess-menu/items:
+    post:
+      summary: Add mess menu item
+      responses:
+        '201':
+          description: Created menu item
+  /mess-menu/items/{itemId}:
+    put:
+      summary: Update mess menu item
+      parameters:
+        - in: path
+          name: itemId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated menu item
+    delete:
+      summary: Delete mess menu item
+      parameters:
+        - in: path
+          name: itemId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deletion confirmation
+  /skips:
+    get:
+      summary: List student meal skips
+      responses:
+        '200':
+          description: Skip history
+    post:
+      summary: Log a meal skip and Plan B budget
+      responses:
+        '201':
+          description: Created skip record
+  /food/discover:
+    get:
+      summary: Discover Plan B food alternatives
+      parameters:
+        - in: query
+          name: budget
+          schema:
+            type: integer
+        - in: query
+          name: cuisine
+          schema:
+            type: string
+        - in: query
+          name: dietary
+          schema:
+            type: string
+        - in: query
+          name: mealType
+          schema:
+            type: string
+        - in: query
+          name: q
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Matching restaurants and food items
+  /food/restaurants/{id}:
+    get:
+      summary: Get restaurant details and menu
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Restaurant detail and items
+  /cart:
+    get:
+      summary: Get active cart
+      responses:
+        '200':
+          description: Cart summary
+    delete:
+      summary: Clear cart
+      responses:
+        '200':
+          description: Empty cart
+  /cart/items:
+    post:
+      summary: Add item to cart
+      responses:
+        '200':
+          description: Updated cart
+  /cart/items/{itemId}:
+    patch:
+      summary: Update cart item quantity
+      parameters:
+        - in: path
+          name: itemId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated cart
+  /cart/coupon:
+    post:
+      summary: Apply demo promo coupon
+      responses:
+        '200':
+          description: Updated cart
+  /orders:
+    get:
+      summary: List student orders
+      responses:
+        '200':
+          description: Order history
+    post:
+      summary: Place order (requires confirmedByUser=true)
+      responses:
+        '201':
+          description: Created order
+  /orders/{id}:
+    get:
+      summary: Get order details and status
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Order record
+  /orders/{id}/advance:
+    post:
+      summary: Advance simulated order status
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated order record
+  /swiggy/status:
+    get:
+      summary: Get Swiggy MCP integration status
+      responses:
+        '200':
+          description: Status object
+  /privacy/summary:
+    get:
+      summary: Get privacy consent and data counts
+      responses:
+        '200':
+          description: Privacy summary
+  /privacy/consent:
+    put:
+      summary: Update analytics and feedback consent
+      responses:
+        '200':
+          description: Updated consent
+  /privacy/feedback:
+    post:
+      summary: Save private meal reflection
+      responses:
+        '201':
+          description: Saved feedback
+  /privacy/export:
+    get:
+      summary: Export all student data as JSON
+      responses:
+        '200':
+          description: JSON data export bundle
+  /privacy/account:
+    delete:
+      summary: Permanently delete all student data
+      responses:
+        '200':
+          description: Deletion confirmation

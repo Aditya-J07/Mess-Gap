@@ -71,6 +71,13 @@ export const Layout: React.FC = () => {
           </nav>
 
           <div className="flex items-center gap-2">
+            <a
+              href="/demo/"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-sm font-semibold text-[#EA580C] hover:bg-orange-100"
+            >
+              <Sparkles className="h-4 w-4" />
+              Demo Mode
+            </a>
             <Link
               to="/cart"
               className="relative flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0F172A] text-white text-sm font-semibold hover:bg-slate-800 transition-colors"
@@ -120,6 +127,19 @@ export const Layout: React.FC = () => {
           </div>
         )}
       </header>
+
+      {swiggyStatus && !swiggyStatus.authenticated && (
+        <a
+          href="/demo/"
+          role="status"
+          className="fixed bottom-5 right-4 z-50 max-w-xs rounded-xl border border-orange-200 bg-white p-3 text-sm shadow-lg hover:border-orange-400"
+        >
+          <span className="block font-semibold text-slate-900">
+            MCP is not connected. Try Demo Mode.
+          </span>
+          <span className="mt-1 block text-xs text-[#EA580C]">Click to open the existing demo</span>
+        </a>
+      )}
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
         <Outlet />

@@ -6,6 +6,9 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import type Database from 'better-sqlite3';
 import type { AppConfig } from './config.js';
+import { createApp as createDemoApp } from '../messgap/messgap/server/app.js';
+import { openDatabase as openDemoDatabase } from '../messgap/messgap/server/db/database.js';
+import type { AppConfig as DemoAppConfig } from '../messgap/messgap/server/config.js';
 import { attachSessionMiddleware } from './middleware/session.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { SwiggyFoodProvider } from './services/swiggyFoodProvider.js';
@@ -48,6 +51,33 @@ export function createApp(
       })
     );
   }
+
+  const demoDatabasePath = config.nodeEnv === 'test'
+    ? ':memory:'
+    : path.join(path.dirname(config.databasePath), 'mess-gap-demo.sqlite');
+  const demoDb = openDemoDatabase(demoDatabasePath);
+  const demoConfig: DemoAppConfig = {
+    nodeEnv: config.nodeEnv,
+    port: config.port,
+    databasePath: demoDatabasePath,
+    demoMode: true,
+    swiggyMcpEnabled: false,
+    swiggyMcpEndpoint: 'https://mcp.swiggy.com/food',
+    swiggyOauthBaseUrl: 'https://mcp.swiggy.com',
+    swiggyOauthClientId: '',
+    swiggyOauthRedirectUri: config.swiggyOauthRedirectUri,
+    sessionSecret: `${config.sessionSecret}:demo-mode`
+  };
+  const demoPublicDir = path.resolve(
+    process.cwd(),
+    'messgap',
+    'messgap',
+    'dist',
+    'public'
+  );
+  const demoApp = createDemoApp(demoConfig, demoDb, demoPublicDir);
+  app.locals.demoDb = demoDb;
+  app.use('/demo', demoApp);
 
   app.use(attachSessionMiddleware(db, config));
 

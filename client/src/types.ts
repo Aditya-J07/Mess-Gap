@@ -51,101 +51,130 @@ export interface MealSkip {
   reason: SkipReason;
   notes: string;
   budgetInr: number;
-  isDemo: boolean;
   createdAt: string;
 }
 
-export interface RestaurantSummary {
+export interface SwiggyAddress {
   id: string;
-  name: string;
-  cuisine: string;
-  area: string;
-  distanceKm: number;
-  deliveryMins: number;
-  rating: number;
-  isPureVeg: boolean;
-  offerText: string;
-  imageUrl: string;
-  avgCostForOne: number;
-  tags: string[];
-  isSimulated: boolean;
+  addressLine: string;
+  phoneNumber: string;
+  addressCategory?: string;
+  addressTag?: string;
 }
 
-export interface FoodItemSummary {
-  id: string;
-  restaurantId: string;
-  restaurantName: string;
-  restaurantRating: number;
-  deliveryMins: number;
-  offerText: string;
-  name: string;
-  description: string;
-  priceInr: number;
-  isVeg: boolean;
-  mealTypes: string[];
-  cuisine: string;
-  imageUrl: string;
-  isAvailable: boolean;
-  tags: string[];
-  isSimulated: boolean;
+export interface SwiggyAddresses {
+  addresses: SwiggyAddress[];
+  pagination?: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+    hasMore: boolean;
+  };
+  resolution?: {
+    defaultAddressId?: string;
+    resolutionSource: string;
+    needsUserClarification: boolean;
+    candidateAddressIds: string[];
+  };
 }
 
-export interface CartItem {
-  id: string;
-  foodItemId: string;
+export interface SwiggyCartItem {
+  menu_item_id: string;
   name: string;
-  priceInr: number;
+  imageUrl?: string;
   quantity: number;
-  isVeg: boolean;
-  imageUrl: string;
+  is_veg?: boolean | string | number;
+  subtotal?: number;
+  total?: number;
+  final_price?: number;
+  in_stock?: boolean;
+  variants?: Array<Record<string, unknown>>;
+  addons?: Array<Record<string, unknown>>;
+  valid_addons?: Array<Record<string, unknown>>;
 }
 
-export interface CartSummary {
-  id: string;
-  provider: 'demo' | 'swiggy';
-  restaurantId: string | null;
-  restaurantName: string | null;
-  couponCode: string | null;
-  discountInr: number;
-  subtotalInr: number;
-  deliveryFeeInr: number;
-  totalInr: number;
-  items: CartItem[];
-  isSimulated: boolean;
+export interface SwiggyFoodCart {
+  addressId?: string;
+  data?: {
+    cart_id?: string;
+    restaurant?: { id?: string; name?: string; area?: string } | null;
+    items?: SwiggyCartItem[];
+    item_count?: number;
+    pricing?: {
+      item_total?: number;
+      delivery_charge?: number;
+      taxes_and_charges?: number;
+      to_pay?: number;
+    };
+    offers?: {
+      coupon_applied?: string | null;
+      coupon_discount?: number;
+    };
+  };
+  availablePaymentMethods?: string[];
+  paymentOptions?: Record<string, unknown> | null;
+  gpoError?: string;
 }
 
-export interface OrderRecord {
-  id: string;
-  provider: 'demo' | 'swiggy';
-  externalOrderId: string | null;
-  restaurantId: string;
-  restaurantName: string;
-  subtotalInr: number;
-  deliveryFeeInr: number;
-  discountInr: number;
-  totalInr: number;
-  status: 'CONFIRMED' | 'PREPARING' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
-  deliveryAddress: string;
-  paymentMethod: string;
-  isSimulated: boolean;
-  skipId: string | null;
-  createdAt: string;
-  updatedAt: string;
-  items: Array<{
-    id: string;
-    foodItemId: string;
-    name: string;
-    priceInr: number;
-    quantity: number;
-    isVeg: boolean;
-  }>;
+export interface SwiggyRestaurant {
+  id?: string;
+  name: string;
+  cuisines?: string[];
+  avgRating?: number;
+  costForTwo?: string;
+  areaName?: string;
+  distanceKm?: number;
+  deliveryTimeMinutes?: number;
+  veg?: boolean;
+  offer?: string;
+  imageUrl?: string;
+  availabilityStatus?: string;
+}
+
+export interface SwiggyDish {
+  menu_item_id?: string;
+  id?: string;
+  name: string;
+  price?: number;
+  isVeg?: boolean;
+  description?: string;
+  imageUrl?: string;
+  category?: string;
+  inStock?: boolean | number;
+  restaurantId?: string;
+  restaurant_id?: string;
+  restaurantName?: string;
+  restaurant_name?: string;
+  restaurantRating?: number;
+  deliveryTimeMinutes?: number;
+  hasVariants?: boolean;
+  hasAddons?: boolean;
+  variations?: Array<Record<string, unknown>>;
+  variantsV2?: Array<Record<string, unknown>>;
+  addons?: Array<Record<string, unknown>>;
+}
+
+export interface SwiggyOrderSummary {
+  orderId: string;
+  title?: string;
+  subtitle?: string;
+  etaText?: string;
+  orderStatus?: string;
+  progressPercentage?: string;
+  trackUrl?: string;
 }
 
 export interface SwiggyStatus {
   enabled: boolean;
+  configured: boolean;
   authenticated: boolean;
   endpoint: string;
   oauthBaseUrl: string;
-  modeLabel: 'Live Swiggy MCP' | 'Demo Mode (Simulated)';
+  modeLabel:
+    | 'Live Swiggy MCP'
+    | 'Swiggy MCP configured; account not connected'
+    | 'Swiggy MCP unavailable';
+  message: string | null;
   documentedTools: string[];
 }

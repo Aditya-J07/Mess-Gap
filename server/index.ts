@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db/database.js';
 import { createApp } from './app.js';
@@ -8,7 +9,7 @@ const app = createApp(config, db);
 
 const server = app.listen(config.port, () => {
   console.log(
-    `[Mess Gap] Server listening on port ${config.port} (env=${config.nodeEnv}, db=${config.databasePath}, demoMode=${config.demoMode}, swiggyMcp=${config.swiggyMcpEnabled})`
+    `[Mess Gap] Server listening on port ${config.port} (env=${config.nodeEnv}, db=${config.databasePath}, swiggyMcp=${config.swiggyMcpEnabled})`
   );
 });
 

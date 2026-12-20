@@ -196,6 +196,99 @@ const MIGRATIONS: Migration[] = [
       );
       CREATE INDEX IF NOT EXISTS idx_feedback_student ON feedback_and_consent(student_id);
     `
+  },
+  {
+    version: 2,
+    name: 'swiggy_oauth_storage',
+    up: `
+      CREATE TABLE IF NOT EXISTS swiggy_tokens (
+        student_id TEXT PRIMARY KEY,
+        access_token_encrypted TEXT NOT NULL,
+        refresh_token_encrypted TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        scope TEXT,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (student_id) REFERENCES student_profiles(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS swiggy_oauth_states (
+        state TEXT PRIMARY KEY,
+        student_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        code_verifier_encrypted TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        FOREIGN KEY (student_id) REFERENCES student_profiles(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_swiggy_oauth_states_expiry
+        ON swiggy_oauth_states(expires_at);
+
+      CREATE TABLE IF NOT EXISTS swiggy_order_confirmations (
+        id TEXT PRIMARY KEY,
+        student_id TEXT NOT NULL,
+        address_id TEXT NOT NULL,
+        cart_snapshot TEXT NOT NULL,
+        payment_options_snapshot TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        FOREIGN KEY (student_id) REFERENCES student_profiles(id) ON DELETE CASCADE
+      );
+
+      DELETE FROM demo_order_items;
+      DELETE FROM demo_orders;
+      DELETE FROM cart_items;
+      DELETE FROM carts;
+      DELETE FROM demo_food_items;
+      DELETE FROM demo_restaurants;
+      DELETE FROM mess_menus
+      WHERE title IN (
+        'Aloo Paratha & Curd',
+        'Rajma, Jeera Rice & Bhindi',
+        'Samosa & Tea',
+        'Lauki Sabzi, Dal Tadka & Roti',
+        'Poha, Jalebi & Sprouts',
+        'Kadhi Pakora & Rice',
+        'Tinda Masala & Moong Dal',
+        'Paneer Butter Masala / Egg Curry',
+        'Aloo Gobi & Masoor Dal',
+        'Chole Bhature / Pulao',
+        'Khichdi, Chokha & Papad',
+        'Special Veg Pulao & Gulab Jamun'
+      );
+
+      DROP TABLE IF EXISTS demo_order_items;
+      DROP TABLE IF EXISTS demo_orders;
+      DROP TABLE IF EXISTS cart_items;
+      DROP TABLE IF EXISTS carts;
+      DROP TABLE IF EXISTS demo_food_items;
+      DROP TABLE IF EXISTS demo_restaurants;
+    `
+  },
+  {
+    version: 3,
+    name: 'swiggy_order_confirmation_expiry_index',
+    up: `
+      CREATE INDEX IF NOT EXISTS idx_swiggy_order_confirmations_expiry
+        ON swiggy_order_confirmations(expires_at);
+    `
+  },
+  {
+    version: 4,
+    name: 'swiggy_pending_payment_sessions',
+    up: `
+      CREATE TABLE IF NOT EXISTS swiggy_pending_payments (
+        order_id TEXT PRIMARY KEY,
+        student_id TEXT NOT NULL,
+        payment_data TEXT NOT NULL,
+        next_poll_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        terminal_status TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (student_id) REFERENCES student_profiles(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_swiggy_pending_payments_student
+        ON swiggy_pending_payments(student_id, created_at DESC);
+    `
   }
 ];
 

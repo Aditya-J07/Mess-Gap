@@ -16,8 +16,16 @@ services:
       - key: DATABASE_PATH
         value: /var/data/mess-gap.sqlite
       - key: DEMO_MODE
-        value: "true"
+        value: "false"
       - key: SWIGGY_MCP_ENABLED
         value: "false"
+      - key: SWIGGY_MCP_ENDPOINT
+        value: https://mcp.swiggy.com/food
+      - key: SWIGGY_OAUTH_BASE_URL
+        value: https://mcp.swiggy.com
+      - key: SWIGGY_OAUTH_REDIRECT_URI
+        value: https://mess-gap.onrender.com/api/swiggy/oauth/callback
+      - key: SWIGGY_TOKEN_ENCRYPTION_KEY
+        generateValue: true
       - key: SESSION_SECRET
         generateValue: true

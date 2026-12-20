@@ -9,8 +9,8 @@ export interface AppConfig {
   swiggyMcpEnabled: boolean;
   swiggyMcpEndpoint: string;
   swiggyOauthBaseUrl: string;
-  swiggyOauthClientId: string;
   swiggyOauthRedirectUri: string;
+  swiggyTokenEncryptionKey: string;
   sessionSecret: string;
 }
 
@@ -19,11 +19,23 @@ const fallbackSecret = crypto.randomBytes(32).toString('hex');
 export function loadConfig(): AppConfig {
   const nodeEnv = process.env.NODE_ENV || 'development';
   const port = Number(process.env.PORT || 3000);
+  const swiggyMcpEndpoint =
+    process.env.SWIGGY_MCP_ENDPOINT || 'https://mcp.swiggy.com/food';
+  if (swiggyMcpEndpoint !== 'https://mcp.swiggy.com/food') {
+    throw new Error('SWIGGY_MCP_ENDPOINT must use the official Swiggy production Food endpoint.');
+  }
+
+  const swiggyOauthBaseUrl =
+    process.env.SWIGGY_OAUTH_BASE_URL || 'https://mcp.swiggy.com';
+  if (swiggyOauthBaseUrl !== 'https://mcp.swiggy.com') {
+    throw new Error('SWIGGY_OAUTH_BASE_URL must use the official Swiggy production OAuth server.');
+  }
+
   const defaultDbPath =
     nodeEnv === 'production' ? '/var/data/mess-gap.sqlite' : './data/mess-gap.sqlite';
   const databasePath = path.resolve(process.env.DATABASE_PATH || defaultDbPath);
 
-  const demoMode = process.env.DEMO_MODE !== 'false';
+  const demoMode = false;
   const swiggyMcpEnabled = process.env.SWIGGY_MCP_ENABLED === 'true';
 
   return {
@@ -32,12 +44,12 @@ export function loadConfig(): AppConfig {
     databasePath,
     demoMode,
     swiggyMcpEnabled,
-    swiggyMcpEndpoint: process.env.SWIGGY_MCP_ENDPOINT || 'https://mcp.swiggy.com/food',
-    swiggyOauthBaseUrl: process.env.SWIGGY_OAUTH_BASE_URL || 'https://mcp.swiggy.com',
-    swiggyOauthClientId: process.env.SWIGGY_OAUTH_CLIENT_ID || '',
+    swiggyMcpEndpoint,
+    swiggyOauthBaseUrl,
     swiggyOauthRedirectUri:
       process.env.SWIGGY_OAUTH_REDIRECT_URI ||
       'http://localhost:3000/api/swiggy/oauth/callback',
+    swiggyTokenEncryptionKey: process.env.SWIGGY_TOKEN_ENCRYPTION_KEY || '',
     sessionSecret: process.env.SESSION_SECRET || fallbackSecret
   };
 }

@@ -1,15 +1,16 @@
 import type {
-  CartSummary,
-  FoodItemSummary,
   MealSkip,
   MealType,
   MessMenu,
   MessMenuItem,
-  OrderRecord,
-  RestaurantSummary,
   SkipReason,
   StudentProfile,
-  SwiggyStatus
+  SwiggyStatus,
+  SwiggyAddresses,
+  SwiggyFoodCart,
+  SwiggyDish,
+  SwiggyRestaurant,
+  SwiggyOrderSummary
 } from './types';
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
@@ -118,7 +119,6 @@ export const api = {
     reason: SkipReason;
     notes?: string;
     budgetInr: number;
-    isDemo?: boolean;
   }) =>
     request<{ skip: MealSkip }>('/api/skips', {
       method: 'POST',
@@ -127,77 +127,116 @@ export const api = {
 
   getSkips: () => request<{ skips: MealSkip[] }>('/api/skips'),
 
-  discoverFood: (params: {
-    budget?: number;
-    cuisine?: string;
-    dietary?: string;
-    mealType?: string;
-    q?: string;
-  }) => {
+  getSwiggyAddresses: (page = 1) =>
+    request<{ addresses: SwiggyAddresses }>(`/api/swiggy/addresses?page=${page}`),
+
+  discoverFood: (params: { query: string; addressId: string }) => {
     const sp = new URLSearchParams();
-    if (params.budget) sp.set('budget', String(params.budget));
-    if (params.cuisine && params.cuisine !== 'All') sp.set('cuisine', params.cuisine);
-    if (params.dietary && params.dietary !== 'All') sp.set('dietary', params.dietary);
-    if (params.mealType && params.mealType !== 'All') sp.set('mealType', params.mealType);
-    if (params.q) sp.set('q', params.q);
+    sp.set('q', params.query);
+    sp.set('addressId', params.addressId);
     return request<{
-      provider: string;
-      swiggyStatus: SwiggyStatus;
-      restaurants: RestaurantSummary[];
-      items: FoodItemSummary[];
-      isSimulated: boolean;
+      restaurants: { restaurants?: SwiggyRestaurant[]; [key: string]: unknown };
+      dishes: { items?: SwiggyDish[]; [key: string]: unknown };
     }>(`/api/food/discover?${sp.toString()}`);
   },
 
-  getRestaurantDetails: (id: string) =>
-    request<{ restaurant: RestaurantSummary; items: FoodItemSummary[] }>(
-      `/api/food/restaurants/${encodeURIComponent(id)}`
+  getRestaurantDetails: (id: string, addressId: string) =>
+    request<{ menu: Record<string, unknown> }>(
+      `/api/food/restaurants/${encodeURIComponent(id)}?addressId=${encodeURIComponent(addressId)}`
     ),
 
-  getCart: () => request<{ cart: CartSummary }>('/api/cart'),
+  getCart: (addressId: string) =>
+    request<{ cart: SwiggyFoodCart }>(`/api/cart?addressId=${encodeURIComponent(addressId)}`),
 
-  addToCart: (foodItemId: string, quantity = 1) =>
-    request<{ cart: CartSummary }>('/api/cart/items', {
-      method: 'POST',
-      body: JSON.stringify({ foodItemId, quantity })
-    }),
-
-  updateCartItem: (itemId: string, quantity: number) =>
-    request<{ cart: CartSummary }>(`/api/cart/items/${encodeURIComponent(itemId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ quantity })
-    }),
-
-  applyCoupon: (couponCode: string | null) =>
-    request<{ cart: CartSummary }>('/api/cart/coupon', {
-      method: 'POST',
-      body: JSON.stringify({ couponCode })
-    }),
-
-  clearCart: () => request<{ cart: CartSummary }>('/api/cart', { method: 'DELETE' }),
-
-  placeOrder: (payload: {
-    deliveryAddress: string;
-    paymentMethod: 'Demo UPI' | 'Demo Cash on Delivery' | 'Demo Student Wallet';
-    skipId?: string | null;
-    confirmedByUser: true;
+  addToCart: (payload: {
+    addressId: string;
+    restaurantId: string;
+    restaurantName?: string;
+    cartItems: Array<Record<string, unknown>>;
   }) =>
-    request<{ order: OrderRecord }>('/api/orders', {
+    request<{ cart: SwiggyFoodCart }>('/api/cart/items', {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
 
-  getOrders: () => request<{ orders: OrderRecord[] }>('/api/orders'),
+  updateCart: (payload: {
+    addressId: string;
+    restaurantId: string;
+    restaurantName?: string;
+    cartItems: Array<Record<string, unknown>>;
+  }) =>
+    request<{ cart: SwiggyFoodCart }>('/api/cart/items', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
 
-  getOrder: (id: string) =>
-    request<{ order: OrderRecord }>(`/api/orders/${encodeURIComponent(id)}`),
+  applyCoupon: (addressId: string, couponCode: string, cartId?: string) =>
+    request<{ cart: SwiggyFoodCart }>('/api/cart/coupon', {
+      method: 'POST',
+      body: JSON.stringify({ addressId, couponCode, cartId })
+    }),
 
-  advanceOrder: (id: string) =>
-    request<{ order: OrderRecord }>(`/api/orders/${encodeURIComponent(id)}/advance`, {
+  clearCart: () => request<{ cleared: boolean }>('/api/cart', { method: 'DELETE' }),
+
+  prepareOrder: (addressId: string) =>
+    request<{
+      confirmationId: string;
+      expiresAt: number;
+      cart: SwiggyFoodCart;
+      paymentOptions: Record<string, unknown>;
+    }>('/api/orders/prepare', {
+      method: 'POST',
+      body: JSON.stringify({ addressId })
+    }),
+
+  placeOrder: (payload: {
+    addressId: string;
+    confirmationId: string;
+    paymentMethod: string;
+    intentApp?: string;
+    generateUPIQR?: boolean;
+    noteToRestaurant?: string;
+    confirmedByUser: true;
+  }) =>
+    request<{ order: Record<string, unknown> }>('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  checkPaymentStatus: (orderId: string) =>
+    request<{
+      paymentStatus: Record<string, unknown>;
+      confirmedOrder: Record<string, unknown> | null;
+    }>(`/api/orders/${encodeURIComponent(orderId)}/payment-status`, {
       method: 'POST'
     }),
 
+  getPendingPayments: () =>
+    request<{ payments: Array<Record<string, unknown>> }>('/api/orders/pending-payment'),
+
+  getOrders: (addressId: string) =>
+    request<{ orders: { orders?: Array<Record<string, unknown>>; [key: string]: unknown } }>(
+      `/api/orders?addressId=${encodeURIComponent(addressId)}`
+    ),
+
+  getOrder: (id: string) =>
+    request<{ order: { orders?: SwiggyOrderSummary[]; [key: string]: unknown } }>(
+      `/api/orders/${encodeURIComponent(id)}`
+    ),
+
+  callSwiggyTool: (name: string, args: Record<string, unknown> = {}) =>
+    request<{ result: unknown }>('/api/swiggy/tools', {
+      method: 'POST',
+      body: JSON.stringify({ name, arguments: args })
+    }),
+
   getSwiggyStatus: () => request<{ status: SwiggyStatus }>('/api/swiggy/status'),
+
+  startSwiggyOAuth: () =>
+    request<{ authorizeUrl: string }>('/api/swiggy/oauth/start', { method: 'POST' }),
+
+  disconnectSwiggy: () =>
+    request<{ status: SwiggyStatus }>('/api/swiggy/disconnect', { method: 'POST' }),
 
   getPrivacySummary: () =>
     request<{

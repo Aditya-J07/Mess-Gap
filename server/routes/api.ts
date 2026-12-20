@@ -1,10 +1,13 @@
 import crypto from 'node:crypto';
-import { Router } from 'express';
+import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import type Database from 'better-sqlite3';
 import type { AppConfig } from '../config.js';
-import { DemoFoodProvider } from '../services/demoFoodProvider.js';
-import type { SwiggyFoodProvider } from '../services/swiggyFoodProvider.js';
+import {
+  DOCUMENTED_SWIGGY_FOOD_TOOLS,
+  type SwiggyFoodProvider,
+  type SwiggyFoodTool
+} from '../services/swiggyFoodProvider.js';
 import {
   clearSessionCookie,
   createAnonymousStudent,
@@ -68,29 +71,115 @@ const SkipCreateSchema = z.object({
     'other'
   ]),
   notes: z.string().trim().max(300).default(''),
-  budgetInr: z.number().int().min(50).max(2000),
-  isDemo: z.boolean().default(true)
+  budgetInr: z.number().int().min(50).max(2000)
 });
 
 const CartAddSchema = z.object({
-  foodItemId: z.string().trim().min(1).max(80),
-  quantity: z.number().int().min(1).max(20).default(1)
-});
-
-const CartPatchSchema = z.object({
-  quantity: z.number().int().min(0).max(20)
+  addressId: z.string().trim().min(1).max(200),
+  restaurantId: z.string().trim().min(1).max(200),
+  restaurantName: z.string().trim().max(200).optional(),
+  cartItems: z.array(z.record(z.string(), z.unknown())).min(1)
 });
 
 const CouponSchema = z.object({
-  couponCode: z.string().trim().max(30).nullable()
+  addressId: z.string().trim().min(1).max(200),
+  couponCode: z.string().trim().min(1).max(100),
+  cartId: z.string().trim().max(200).optional()
 });
 
 const OrderCreateSchema = z.object({
-  deliveryAddress: z.string().trim().min(3).max(200),
-  paymentMethod: z.enum(['Demo UPI', 'Demo Cash on Delivery', 'Demo Student Wallet']).default('Demo UPI'),
-  skipId: z.string().trim().max(80).nullable().optional(),
+  addressId: z.string().trim().min(1).max(200),
+  confirmationId: z.string().uuid(),
+  paymentMethod: z.string().trim().min(1).max(100),
+  intentApp: z.string().trim().min(1).max(100).optional(),
+  generateUPIQR: z.boolean().optional(),
+  noteToRestaurant: z.string().trim().max(500).optional(),
   confirmedByUser: z.literal(true)
 });
+
+const SwiggyToolCallSchema = z.object({
+  name: z.enum(DOCUMENTED_SWIGGY_FOOD_TOOLS),
+  arguments: z.record(z.string(), z.unknown()).default({})
+});
+
+const OrderPrepareSchema = z.object({
+  addressId: z.string().trim().min(1).max(200)
+});
+
+function asyncRoute(
+  handler: (req: Request, res: Response) => Promise<void>
+): RequestHandler {
+  return (req, res, next) => {
+    void handler(req, res).catch(next);
+  };
+}
+
+async function callLiveTool(
+  provider: SwiggyFoodProvider,
+  studentId: string,
+  name: SwiggyFoodTool,
+  args: Record<string, unknown>
+): Promise<unknown> {
+  try {
+    return await provider.callMcpTool(studentId, name, args);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Swiggy MCP request failed.';
+    const statusCode = message.includes('Connect your Swiggy account')
+      ? 401
+      : message.includes('disabled') || message.includes('not configured')
+        ? 503
+        : 502;
+    throw new HttpError(statusCode, 'SWIGGY_MCP_UNAVAILABLE', message);
+  }
+}
+
+function getNestedRecord(value: unknown, key: string): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const nested = (value as Record<string, unknown>)[key];
+  return nested && typeof nested === 'object' && !Array.isArray(nested)
+    ? (nested as Record<string, unknown>)
+    : null;
+}
+
+function hasCartItems(value: unknown): boolean {
+  const cartData = getNestedRecord(value, 'data');
+  return Array.isArray(cartData?.items) && cartData.items.length > 0;
+}
+
+function getCartPayableAmount(value: unknown): number | null {
+  const cartData = getNestedRecord(value, 'data');
+  const pricing = getNestedRecord(cartData, 'pricing');
+  return typeof pricing?.to_pay === 'number' ? pricing.to_pay : null;
+}
+
+function getPaymentData(value: unknown): Record<string, unknown> | null {
+  return getNestedRecord(value, 'data') ?? (value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null);
+}
+
+function hasPaymentMethod(value: unknown, method: string): boolean {
+  const methods = Array.isArray((value as Record<string, unknown> | null)?.allMethods)
+    ? ((value as Record<string, unknown>).allMethods as unknown[])
+    : [];
+  if (
+    methods.some(
+      (entry) =>
+        entry &&
+        typeof entry === 'object' &&
+        ((entry as Record<string, unknown>).id === method ||
+          (entry as Record<string, unknown>).groupName === method)
+    )
+  ) {
+    return true;
+  }
+  const cod = getNestedRecord(value, 'cod');
+  const swiggyMoney = getNestedRecord(value, 'swiggyMoney');
+  return (
+    (cod?.available === true && cod.id === method) ||
+    (swiggyMoney?.available === true && swiggyMoney.id === method)
+  );
+}
 
 const ConsentUpdateSchema = z.object({
   analyticsConsent: z.boolean(),
@@ -105,7 +194,6 @@ const FeedbackCreateSchema = z.object({
 export function createApiRouter(
   db: Database.Database,
   config: AppConfig,
-  demoProvider: DemoFoodProvider,
   swiggyProvider: SwiggyFoodProvider
 ): Router {
   const router = Router();
@@ -425,7 +513,7 @@ export function createApiRouter(
     db.prepare(
       `INSERT INTO meal_skips (
         id, student_id, mess_menu_id, meal_type, meal_date, reason, notes, budget_inr, is_demo, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
     ).run(
       id,
       req.studentId!,
@@ -435,7 +523,6 @@ export function createApiRouter(
       input.reason,
       input.notes,
       input.budgetInr,
-      input.isDemo ? 1 : 0,
       now
     );
 
@@ -447,7 +534,6 @@ export function createApiRouter(
         reason: input.reason,
         notes: input.notes,
         budgetInr: input.budgetInr,
-        isDemo: input.isDemo,
         createdAt: now
       }
     });
@@ -464,7 +550,6 @@ export function createApiRouter(
       reason: string;
       notes: string;
       budget_inr: number;
-      is_demo: number;
       created_at: string;
     }>;
 
@@ -477,159 +562,625 @@ export function createApiRouter(
         reason: r.reason,
         notes: r.notes,
         budgetInr: r.budget_inr,
-        isDemo: r.is_demo === 1,
         createdAt: r.created_at
       }))
     });
   });
 
-  // Food Discovery & Restaurants
-  router.get('/food/discover', async (req: AuthenticatedRequest, res) => {
-    const budgetInr = req.query.budget ? Number(req.query.budget) : undefined;
-    const cuisine = typeof req.query.cuisine === 'string' ? req.query.cuisine : undefined;
-    const dietary = typeof req.query.dietary === 'string' ? req.query.dietary : undefined;
-    const mealType = typeof req.query.mealType === 'string' ? req.query.mealType : undefined;
-    const query = typeof req.query.q === 'string' ? req.query.q : undefined;
+  // Live Swiggy Food discovery and MCP tool access
+  router.get(
+    '/swiggy/addresses',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const page = typeof req.query.page === 'string' ? Number(req.query.page) : 1;
+      if (!Number.isInteger(page) || page < 1) {
+        throw new HttpError(400, 'INVALID_ADDRESS_PAGE', 'Address page must be a positive integer.');
+      }
+      const addresses = await callLiveTool(swiggyProvider, req.studentId!, 'get_addresses', { page });
+      res.json({ addresses });
+    })
+  );
 
-    const result = await demoProvider.discoverFood({
-      budgetInr: Number.isFinite(budgetInr) ? budgetInr : undefined,
-      cuisine,
-      dietary,
-      mealType,
-      query
-    });
+  router.get(
+    '/food/discover',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      const addressId = typeof req.query.addressId === 'string' ? req.query.addressId : '';
+      if (!query || !addressId) {
+        throw new HttpError(400, 'INVALID_SEARCH', 'Search text and a saved Swiggy address are required.');
+      }
 
-    res.json({
-      provider: 'demo',
-      swiggyStatus: swiggyProvider.getStatus(req.studentId),
-      ...result
-    });
-  });
+      const [restaurants, dishes] = await Promise.all([
+        callLiveTool(swiggyProvider, req.studentId!, 'search_restaurants', {
+          query,
+          addressId
+        }),
+        callLiveTool(swiggyProvider, req.studentId!, 'search_menu', {
+          query,
+          addressId
+        })
+      ]);
+      res.json({ restaurants, dishes });
+    })
+  );
 
-  router.get('/food/restaurants/:id', async (req, res) => {
-    const detail = await demoProvider.getRestaurantDetails(String(req.params.id));
-    if (!detail) {
-      throw new HttpError(404, 'NOT_FOUND', 'Restaurant not found');
-    }
-    res.json(detail);
-  });
-
-  // Cart Operations
-  router.get('/cart', requireSession, (req: AuthenticatedRequest, res) => {
-    res.json({ cart: demoProvider.getOrCreateCart(req.studentId!) });
-  });
-
-  router.post('/cart/items', requireSession, (req: AuthenticatedRequest, res) => {
-    const input = CartAddSchema.parse(req.body);
-    try {
-      const cart = demoProvider.addToCart(req.studentId!, input.foodItemId, input.quantity);
-      res.json({ cart });
-    } catch (err) {
-      throw new HttpError(
-        404,
-        'ITEM_NOT_FOUND',
-        err instanceof Error ? err.message : 'Food item not found'
-      );
-    }
-  });
-
-  router.patch('/cart/items/:itemId', requireSession, (req: AuthenticatedRequest, res) => {
-    const input = CartPatchSchema.parse(req.body);
-    const cart = demoProvider.updateCartItemQuantity(
-      req.studentId!,
-      String(req.params.itemId),
-      input.quantity
-    );
-    res.json({ cart });
-  });
-
-  router.post('/cart/coupon', requireSession, (req: AuthenticatedRequest, res) => {
-    const input = CouponSchema.parse(req.body);
-    const cart = demoProvider.applyDemoCoupon(req.studentId!, input.couponCode);
-    res.json({ cart });
-  });
-
-  router.delete('/cart', requireSession, (req: AuthenticatedRequest, res) => {
-    const cart = demoProvider.clearCart(req.studentId!);
-    res.json({ cart });
-  });
-
-  // Orders & Tracking
-  router.post('/orders', requireSession, (req: AuthenticatedRequest, res) => {
-    const input = OrderCreateSchema.parse(req.body);
-    try {
-      const order = demoProvider.placeDemoOrder(req.studentId!, {
-        deliveryAddress: input.deliveryAddress,
-        paymentMethod: input.paymentMethod,
-        skipId: input.skipId,
-        confirmedByUser: input.confirmedByUser
+  router.get(
+    '/food/restaurants/:id',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const addressId = typeof req.query.addressId === 'string' ? req.query.addressId : '';
+      if (!addressId) {
+        throw new HttpError(400, 'ADDRESS_REQUIRED', 'Select a saved Swiggy delivery address first.');
+      }
+      const menu = await callLiveTool(swiggyProvider, req.studentId!, 'get_restaurant_menu', {
+        restaurantId: String(req.params.id),
+        addressId
       });
-      res.status(201).json({ order });
-    } catch (err) {
-      throw new HttpError(
-        400,
-        'ORDER_FAILED',
-        err instanceof Error ? err.message : 'Could not place order'
+      res.json({ menu });
+    })
+  );
+
+  // All cart data comes from Swiggy; cartItems preserve Swiggy menu IDs and customizations.
+  router.get(
+    '/cart',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const addressId = typeof req.query.addressId === 'string' ? req.query.addressId : '';
+      if (!addressId) {
+        throw new HttpError(400, 'ADDRESS_REQUIRED', 'Select a saved Swiggy delivery address first.');
+      }
+      const cart = await callLiveTool(swiggyProvider, req.studentId!, 'get_food_cart', { addressId });
+      res.json({ cart });
+    })
+  );
+
+  router.post(
+    '/cart/items',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const input = CartAddSchema.parse(req.body);
+      const current = await callLiveTool(swiggyProvider, req.studentId!, 'get_food_cart', {
+        addressId: input.addressId
+      });
+      const currentCart = getNestedRecord(current, 'data');
+      const currentRestaurant = getNestedRecord(currentCart, 'restaurant');
+      if (
+        currentRestaurant?.id &&
+        currentRestaurant.id !== input.restaurantId
+      ) {
+        throw new HttpError(
+          409,
+          'CART_RESTAURANT_MISMATCH',
+          'Your Swiggy cart contains another restaurant. Clear it and confirm before replacing its items.'
+        );
+      }
+
+      await callLiveTool(swiggyProvider, req.studentId!, 'update_food_cart', {
+        addressId: input.addressId,
+        restaurantId: input.restaurantId,
+        restaurantName: input.restaurantName,
+        cartItems: input.cartItems
+      });
+      const cart = await callLiveTool(swiggyProvider, req.studentId!, 'get_food_cart', {
+        addressId: input.addressId,
+        restaurantName: input.restaurantName
+      });
+      res.json({ cart });
+    })
+  );
+
+  router.put(
+    '/cart/items',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const input = CartAddSchema.parse(req.body);
+      await callLiveTool(swiggyProvider, req.studentId!, 'update_food_cart', {
+        addressId: input.addressId,
+        restaurantId: input.restaurantId,
+        restaurantName: input.restaurantName,
+        cartItems: input.cartItems
+      });
+      const cart = await callLiveTool(swiggyProvider, req.studentId!, 'get_food_cart', {
+        addressId: input.addressId,
+        restaurantName: input.restaurantName
+      });
+      res.json({ cart });
+    })
+  );
+
+  router.post(
+    '/cart/coupon',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const input = CouponSchema.parse(req.body);
+      await callLiveTool(swiggyProvider, req.studentId!, 'apply_food_coupon', {
+        addressId: input.addressId,
+        couponCode: input.couponCode,
+        cartId: input.cartId
+      });
+      const cart = await callLiveTool(swiggyProvider, req.studentId!, 'get_food_cart', {
+        addressId: input.addressId
+      });
+      res.json({ cart });
+    })
+  );
+
+  router.delete(
+    '/cart',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      await callLiveTool(swiggyProvider, req.studentId!, 'flush_food_cart', {});
+      res.json({ cleared: true });
+    })
+  );
+
+  router.post(
+    '/orders/prepare',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const { addressId } = OrderPrepareSchema.parse(req.body);
+      const cart = await callLiveTool(swiggyProvider, req.studentId!, 'get_food_cart', {
+        addressId
+      });
+      if (!hasCartItems(cart)) {
+        throw new HttpError(409, 'EMPTY_CART', 'Your live Swiggy cart is empty.');
+      }
+      const payableAmount = getCartPayableAmount(cart);
+      if (payableAmount === null) {
+        throw new HttpError(
+          502,
+          'INVALID_SWIGGY_CART',
+          'Swiggy did not return a payable cart total. Refresh the live cart before checkout.'
+        );
+      }
+      if (payableAmount > 1000) {
+        throw new HttpError(
+          400,
+          'SWIGGY_ORDER_LIMIT_EXCEEDED',
+          'Swiggy Builders Club Food orders are limited to ₹1,000. Reduce the live cart total before checkout.'
+        );
+      }
+      const paymentOptions = await callLiveTool(
+        swiggyProvider,
+        req.studentId!,
+        'get_payment_options',
+        { addressId }
       );
-    }
+      const confirmationId = crypto.randomUUID();
+      const expiresAt = Date.now() + 5 * 60 * 1000;
+      db.prepare('DELETE FROM swiggy_order_confirmations WHERE expires_at <= ?').run(Date.now());
+      db.prepare(
+        `INSERT INTO swiggy_order_confirmations
+          (id, student_id, address_id, cart_snapshot, payment_options_snapshot, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).run(
+        confirmationId,
+        req.studentId!,
+        addressId,
+        JSON.stringify(cart),
+        JSON.stringify(paymentOptions),
+        expiresAt
+      );
+      res.json({ confirmationId, expiresAt, cart, paymentOptions });
+    })
+  );
+
+  router.post(
+    '/orders',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const input = OrderCreateSchema.parse(req.body);
+      const confirmation = db
+        .prepare(
+          `SELECT address_id, cart_snapshot, payment_options_snapshot, expires_at
+           FROM swiggy_order_confirmations WHERE id = ? AND student_id = ?`
+        )
+        .get(input.confirmationId, req.studentId!) as
+        | {
+            address_id: string;
+            cart_snapshot: string;
+            payment_options_snapshot: string;
+            expires_at: number;
+          }
+        | undefined;
+      if (
+        !confirmation ||
+        confirmation.address_id !== input.addressId ||
+        confirmation.expires_at <= Date.now()
+      ) {
+        throw new HttpError(
+          409,
+          'ORDER_REVIEW_EXPIRED',
+          'The reviewed cart has expired. Review your live cart and payment options again before ordering.'
+        );
+      }
+
+      const cart = await callLiveTool(swiggyProvider, req.studentId!, 'get_food_cart', {
+        addressId: input.addressId
+      });
+      if (!hasCartItems(cart) || JSON.stringify(cart) !== confirmation.cart_snapshot) {
+        db.prepare('DELETE FROM swiggy_order_confirmations WHERE id = ?').run(input.confirmationId);
+        throw new HttpError(
+          409,
+          'CART_CHANGED',
+          'The live cart changed after review. Review the updated items and total before placing the order.'
+        );
+      }
+      const paymentOptions = await callLiveTool(
+        swiggyProvider,
+        req.studentId!,
+        'get_payment_options',
+        { addressId: input.addressId }
+      );
+      if (
+        JSON.stringify(paymentOptions) !== confirmation.payment_options_snapshot ||
+        !hasPaymentMethod(paymentOptions, input.paymentMethod)
+      ) {
+        db.prepare('DELETE FROM swiggy_order_confirmations WHERE id = ?').run(input.confirmationId);
+        throw new HttpError(
+          409,
+          'PAYMENT_OPTION_CHANGED',
+          'The available payment options changed. Review them again before placing the order.'
+        );
+      }
+      if (input.intentApp && input.paymentMethod !== 'UPI') {
+        throw new HttpError(400, 'INVALID_PAYMENT_METHOD', 'intentApp is only valid for a UPI payment.');
+      }
+      if (input.generateUPIQR && input.paymentMethod !== 'UPI') {
+        throw new HttpError(400, 'INVALID_PAYMENT_METHOD', 'QR checkout is only valid for UPI.');
+      }
+
+      db.prepare('DELETE FROM swiggy_order_confirmations WHERE id = ?').run(input.confirmationId);
+      const order = await callLiveTool(swiggyProvider, req.studentId!, 'place_food_order', {
+        addressId: input.addressId,
+        paymentMethod: input.paymentMethod,
+        intentApp: input.intentApp,
+        generateUPIQR: input.generateUPIQR,
+        noteToRestaurant: input.noteToRestaurant
+      });
+      const orderData = getPaymentData(order);
+      if (!orderData) {
+        throw new HttpError(
+          502,
+          'INVALID_SWIGGY_ORDER_RESPONSE',
+          'Swiggy returned no machine-readable order result. Check your Swiggy app before attempting another order.'
+        );
+      }
+      if (orderData.status === 'PENDING_PAYMENT') {
+        const orderId = typeof orderData.orderId === 'string' ? orderData.orderId : '';
+        const paasId = typeof orderData.paasId === 'string' ? orderData.paasId : '';
+        const pollingInterval = typeof orderData.pollingIntervalInMs === 'number'
+          ? orderData.pollingIntervalInMs
+          : 0;
+        const maxPollTime = typeof orderData.maxTimeToPollForInMs === 'number'
+          ? orderData.maxTimeToPollForInMs
+          : 0;
+        if (
+          !orderId ||
+          !paasId ||
+          typeof orderData.addressId !== 'string' ||
+          pollingInterval <= 0 ||
+          maxPollTime <= 0
+        ) {
+          throw new HttpError(
+            502,
+            'INVALID_SWIGGY_PAYMENT_RESPONSE',
+            'Swiggy created a pending payment but omitted required payment-status details. Check your Swiggy app; do not place another order.'
+          );
+        }
+        const now = Date.now();
+        db.prepare(
+          `INSERT INTO swiggy_pending_payments
+            (order_id, student_id, payment_data, next_poll_at, expires_at, terminal_status, created_at)
+           VALUES (?, ?, ?, ?, ?, NULL, ?)`
+        ).run(
+          orderId,
+          req.studentId!,
+          JSON.stringify(orderData),
+          now + pollingInterval,
+          now + maxPollTime,
+          new Date(now).toISOString()
+        );
+      }
+      res.status(orderData.status === 'PENDING_PAYMENT' ? 202 : 201).json({ order });
+    })
+  );
+
+  router.post(
+    '/orders/:id/payment-status',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const orderId = String(req.params.id);
+      const pending = db
+        .prepare(
+          `SELECT payment_data, next_poll_at, expires_at, terminal_status
+           FROM swiggy_pending_payments WHERE order_id = ? AND student_id = ?`
+        )
+        .get(orderId, req.studentId!) as
+        | {
+            payment_data: string;
+            next_poll_at: number;
+            expires_at: number;
+            terminal_status: string | null;
+          }
+        | undefined;
+      if (!pending) {
+        throw new HttpError(404, 'PAYMENT_SESSION_NOT_FOUND', 'No pending Swiggy payment is available for this order.');
+      }
+      if (pending.terminal_status) {
+        throw new HttpError(
+          409,
+          'PAYMENT_SESSION_TERMINAL',
+          `This Swiggy payment has already reached a terminal state: ${pending.terminal_status}.`
+        );
+      }
+      const now = Date.now();
+      if (pending.expires_at <= now) {
+        db.prepare(
+          `UPDATE swiggy_pending_payments SET terminal_status = 'expired'
+           WHERE order_id = ? AND student_id = ?`
+        ).run(orderId, req.studentId!);
+        throw new HttpError(
+          409,
+          'PAYMENT_SESSION_EXPIRED',
+          'The Swiggy payment status window expired. Check your Swiggy app before taking any further action.'
+        );
+      }
+      if (pending.next_poll_at > now) {
+        throw new HttpError(
+          429,
+          'PAYMENT_POLL_TOO_EARLY',
+          `Wait ${Math.ceil((pending.next_poll_at - now) / 1000)} seconds before checking this payment again.`
+        );
+      }
+
+      const paymentData = JSON.parse(pending.payment_data) as Record<string, unknown>;
+      const pollingInterval = Number(paymentData.pollingIntervalInMs);
+      db.prepare(
+        `UPDATE swiggy_pending_payments SET next_poll_at = ?
+         WHERE order_id = ? AND student_id = ?`
+      ).run(now + pollingInterval, orderId, req.studentId!);
+      const checkArgs: Record<string, unknown> = {
+        paasId: paymentData.paasId,
+        orderId: paymentData.orderId,
+        addressId: paymentData.addressId,
+        cartId: paymentData.cartId
+      };
+      if (typeof paymentData.lat === 'number') checkArgs.lat = paymentData.lat;
+      if (typeof paymentData.lng === 'number') checkArgs.lng = paymentData.lng;
+      const rawStatus = await callLiveTool(
+        swiggyProvider,
+        req.studentId!,
+        'check_payment_status',
+        checkArgs
+      );
+      const paymentStatus = getPaymentData(rawStatus);
+      if (!paymentStatus || paymentStatus.terminal !== true) {
+        res.json({ paymentStatus: rawStatus, confirmedOrder: null });
+        return;
+      }
+
+      if (paymentStatus.isTerminalSuccess !== true) {
+        const terminalStatus = typeof paymentStatus.status === 'string'
+          ? paymentStatus.status
+          : 'payment_failed';
+        db.prepare(
+          `UPDATE swiggy_pending_payments SET terminal_status = ?
+           WHERE order_id = ? AND student_id = ?`
+        ).run(terminalStatus, orderId, req.studentId!);
+        res.json({ paymentStatus: rawStatus, confirmedOrder: null });
+        return;
+      }
+
+      if (paymentStatus.confirmed === true) {
+        db.prepare(
+          `UPDATE swiggy_pending_payments SET terminal_status = 'confirmed'
+           WHERE order_id = ? AND student_id = ?`
+        ).run(orderId, req.studentId!);
+        res.json({ paymentStatus: rawStatus, confirmedOrder: paymentStatus });
+        return;
+      }
+
+      const confirmArgs: Record<string, unknown> = {
+        orderId: paymentData.orderId,
+        addressId: paymentData.addressId
+      };
+      if (typeof paymentData.cartId === 'string') confirmArgs.cartId = paymentData.cartId;
+      if (typeof paymentData.lat === 'number') confirmArgs.lat = paymentData.lat;
+      if (typeof paymentData.lng === 'number') confirmArgs.lng = paymentData.lng;
+      const rawConfirmation = await callLiveTool(
+        swiggyProvider,
+        req.studentId!,
+        'confirm_order',
+        confirmArgs
+      );
+      const confirmation = getPaymentData(rawConfirmation);
+      if (confirmation?.result === 'success') {
+        db.prepare(
+          `UPDATE swiggy_pending_payments SET terminal_status = 'confirmed'
+           WHERE order_id = ? AND student_id = ?`
+        ).run(orderId, req.studentId!);
+      } else if (confirmation?.result === 'failed') {
+        db.prepare(
+          `UPDATE swiggy_pending_payments SET terminal_status = 'failed'
+           WHERE order_id = ? AND student_id = ?`
+        ).run(orderId, req.studentId!);
+      }
+      res.json({ paymentStatus: rawStatus, confirmedOrder: rawConfirmation });
+    })
+  );
+
+  router.get('/orders/pending-payment', requireSession, (req: AuthenticatedRequest, res) => {
+    const payments = db
+      .prepare(
+        `SELECT payment_data, next_poll_at, expires_at
+         FROM swiggy_pending_payments
+         WHERE student_id = ? AND terminal_status IS NULL
+         ORDER BY created_at DESC`
+      )
+      .all(req.studentId!) as Array<{
+      payment_data: string;
+      next_poll_at: number;
+      expires_at: number;
+    }>;
+    res.json({
+      payments: payments.map((payment) => ({
+        ...JSON.parse(payment.payment_data) as Record<string, unknown>,
+        nextPollAt: payment.next_poll_at,
+        expiresAt: payment.expires_at
+      }))
+    });
   });
 
-  router.get('/orders', requireSession, (req: AuthenticatedRequest, res) => {
-    res.json({ orders: demoProvider.listOrders(req.studentId!) });
-  });
+  router.get(
+    '/orders',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const addressId = typeof req.query.addressId === 'string' ? req.query.addressId : '';
+      if (!addressId) {
+        throw new HttpError(400, 'ADDRESS_REQUIRED', 'Select a saved Swiggy delivery address first.');
+      }
+      const orders = await callLiveTool(swiggyProvider, req.studentId!, 'get_food_orders', {
+        addressId
+      });
+      res.json({ orders });
+    })
+  );
 
-  router.get('/orders/:id', requireSession, (req: AuthenticatedRequest, res) => {
-    const order = demoProvider.getOrderById(req.studentId!, String(req.params.id));
-    if (!order) {
-      throw new HttpError(404, 'NOT_FOUND', 'Order not found');
-    }
-    res.json({ order });
-  });
+  router.get(
+    '/orders/:id',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const order = await callLiveTool(swiggyProvider, req.studentId!, 'track_food_order', {
+        orderId: String(req.params.id)
+      });
+      res.json({ order });
+    })
+  );
 
-  router.post('/orders/:id/advance', requireSession, (req: AuthenticatedRequest, res) => {
-    const order = demoProvider.advanceOrderStatus(req.studentId!, String(req.params.id));
-    if (!order) {
-      throw new HttpError(404, 'NOT_FOUND', 'Order not found');
-    }
-    res.json({ order });
-  });
+  // Generic access is limited to the documented Food tools; order placement uses the reviewed flow above.
+  router.post(
+    '/swiggy/tools',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const input = SwiggyToolCallSchema.parse(req.body);
+      if (
+        input.name === 'place_food_order' ||
+        input.name === 'check_payment_status' ||
+        input.name === 'confirm_order'
+      ) {
+        throw new HttpError(
+          400,
+          'ORDER_CONFIRMATION_REQUIRED',
+          'Use the reviewed checkout and payment flow. Order placement requires a fresh cart review and explicit user confirmation.'
+        );
+      }
+      const result = await callLiveTool(
+        swiggyProvider,
+        req.studentId!,
+        input.name,
+        input.arguments
+      );
+      res.json({ result });
+    })
+  );
 
-  // Swiggy MCP Integration Boundary
+  // Swiggy OAuth 2.1 / PKCE
   router.get('/swiggy/status', (req: AuthenticatedRequest, res) => {
     res.json({ status: swiggyProvider.getStatus(req.studentId) });
   });
 
-  router.post('/swiggy/oauth/start', requireSession, (req: AuthenticatedRequest, res) => {
-    if (!config.swiggyMcpEnabled) {
-      res.status(409).json({
-        error: 'SWIGGY_MCP_DISABLED',
-        message:
-          'Live Swiggy MCP is disabled by default (SWIGGY_MCP_ENABLED=false). Demo mode remains active.'
-      });
-      return;
-    }
-    const result = swiggyProvider.createPkceAuthorizationUrl(req.studentId!);
-    res.json(result);
-  });
+  router.post(
+    '/swiggy/oauth/start',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      const status = swiggyProvider.getStatus(req.studentId);
+      if (!status.configured) {
+        throw new HttpError(
+          503,
+          'SWIGGY_MCP_UNAVAILABLE',
+          status.message ?? 'Swiggy production integration is not configured.'
+        );
+      }
+      try {
+        const result = await swiggyProvider.createPkceAuthorizationUrl(req.studentId!);
+        res.json(result);
+      } catch (error) {
+        throw new HttpError(
+          502,
+          'SWIGGY_OAUTH_START_FAILED',
+          error instanceof Error ? error.message : 'Swiggy OAuth authorization could not be started.'
+        );
+      }
+    })
+  );
 
-  router.get('/swiggy/oauth/callback', async (req, res, next) => {
-    try {
+  router.get(
+    '/swiggy/oauth/callback',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
       const code = typeof req.query.code === 'string' ? req.query.code : '';
       const state = typeof req.query.state === 'string' ? req.query.state : '';
-      if (!code || !state) {
-        throw new HttpError(400, 'INVALID_OAUTH_CALLBACK', 'Missing code or state parameter.');
+      const oauthError = typeof req.query.error_description === 'string'
+        ? req.query.error_description
+        : typeof req.query.error === 'string'
+          ? req.query.error
+          : '';
+      if (oauthError) {
+        throw new HttpError(401, 'SWIGGY_OAUTH_DENIED', `Swiggy authorization was not completed: ${oauthError}`);
       }
-      await swiggyProvider.exchangeAuthorizationCode(state, code);
+      if (!code || !state) {
+        throw new HttpError(400, 'INVALID_OAUTH_CALLBACK', 'Missing OAuth code or state parameter.');
+      }
+      try {
+        await swiggyProvider.exchangeAuthorizationCode(req.studentId!, state, code);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Swiggy OAuth token exchange failed.';
+        const invalidState = /invalid, expired, or mismatched/i.test(message);
+        throw new HttpError(
+          invalidState ? 400 : 502,
+          invalidState ? 'INVALID_OAUTH_STATE' : 'SWIGGY_OAUTH_EXCHANGE_FAILED',
+          message
+        );
+      }
       res.redirect('/profile?swiggy=connected');
-    } catch (err) {
-      next(err);
-    }
-  });
+    })
+  );
 
-  router.post('/swiggy/disconnect', requireSession, async (req: AuthenticatedRequest, res) => {
-    await swiggyProvider.disconnect(req.studentId!);
-    res.json({ status: swiggyProvider.getStatus(req.studentId) });
-  });
+  router.post(
+    '/swiggy/disconnect',
+    requireSession,
+    asyncRoute(async (rawReq, res) => {
+      const req = rawReq as AuthenticatedRequest;
+      try {
+        await swiggyProvider.disconnect(req.studentId!);
+        res.json({ status: swiggyProvider.getStatus(req.studentId) });
+      } catch (error) {
+        throw new HttpError(
+          502,
+          'SWIGGY_LOGOUT_FAILED',
+          error instanceof Error ? error.message : 'Swiggy logout could not be completed.'
+        );
+      }
+    })
+  );
 
   // Privacy, Consent, Export & Deletion
   router.get('/privacy/summary', requireSession, (req: AuthenticatedRequest, res) => {
@@ -649,7 +1200,7 @@ export function createApiRouter(
     const counts = {
       menus: (db.prepare('SELECT COUNT(*) as c FROM mess_menus WHERE student_id = ?').get(studentId) as { c: number }).c,
       skips: (db.prepare('SELECT COUNT(*) as c FROM meal_skips WHERE student_id = ?').get(studentId) as { c: number }).c,
-      orders: (db.prepare('SELECT COUNT(*) as c FROM demo_orders WHERE student_id = ?').get(studentId) as { c: number }).c
+      orders: 0
     };
 
     res.json({
@@ -705,7 +1256,6 @@ export function createApiRouter(
     const skips = db
       .prepare('SELECT * FROM meal_skips WHERE student_id = ? ORDER BY created_at DESC')
       .all(studentId);
-    const orders = demoProvider.listOrders(studentId);
     const feedback = db
       .prepare('SELECT analytics_consent, feedback_consent, meal_rating, private_note, created_at FROM feedback_and_consent WHERE student_id = ?')
       .all(studentId);
@@ -719,7 +1269,8 @@ export function createApiRouter(
       profile,
       messMenus: menus,
       mealSkips: skips,
-      orders,
+      orders: [],
+      swiggyOrdersStoredLocally: false,
       feedbackAndConsent: feedback
     };
 

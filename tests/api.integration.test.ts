@@ -1,166 +1,235 @@
 import request from 'supertest';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type Database from 'better-sqlite3';
 import { openDatabase } from '../server/db/database.js';
 import { createApp } from '../server/app.js';
 import type { AppConfig } from '../server/config.js';
+import { SwiggyFoodProvider } from '../server/services/swiggyFoodProvider.js';
 
 const testConfig: AppConfig = {
   nodeEnv: 'test',
   port: 0,
   databasePath: ':memory:',
-  demoMode: true,
+  demoMode: false,
   swiggyMcpEnabled: false,
   swiggyMcpEndpoint: 'https://mcp.swiggy.com/food',
   swiggyOauthBaseUrl: 'https://mcp.swiggy.com',
-  swiggyOauthClientId: '',
   swiggyOauthRedirectUri: 'http://localhost:3000/api/swiggy/oauth/callback',
+  swiggyTokenEncryptionKey: 'test-only-random-key-material-32-bytes',
   sessionSecret: 'vitest-session-secret'
 };
 
-describe('Mess Gap API Integration & E2E Demo Journey', () => {
+describe('Production Swiggy API boundary', () => {
   let db: Database.Database;
   let app: ReturnType<typeof createApp>;
+  let provider: SwiggyFoodProvider;
 
   beforeEach(() => {
     db = openDatabase(':memory:');
-    app = createApp(testConfig, db);
+    provider = new SwiggyFoodProvider(testConfig, db);
+    app = createApp(testConfig, db, provider);
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     db.close();
   });
 
-  it('returns healthy status from /api/health', async () => {
-    const res = await request(app).get('/api/health');
-    expect(res.status).toBe(200);
-    expect(res.body.status).toBe('ok');
-    expect(res.body.demoMode).toBe(true);
-    expect(res.body.swiggyMcpEnabled).toBe(false);
+  it('reports demo mode off and the production integration disabled until approved', async () => {
+    const health = await request(app).get('/api/health');
+    expect(health.status).toBe(200);
+    expect(health.body.demoMode).toBe(false);
+    expect(health.body.swiggyMcpEnabled).toBe(false);
+
+    const status = await request(app).get('/api/swiggy/status');
+    expect(status.body.status.modeLabel).toBe('Swiggy MCP unavailable');
+    expect(status.body.status.endpoint).toBe('https://mcp.swiggy.com/food');
+
+    const agent = request.agent(app);
+    await agent.post('/api/session/bootstrap');
+    const oauthStart = await agent.post('/api/swiggy/oauth/start');
+    expect(oauthStart.status).toBe(503);
+    expect(oauthStart.body.error).toBe('SWIGGY_MCP_UNAVAILABLE');
   });
 
-  it('supports complete guided demo journey, menu CRUD, privacy export & deletion', async () => {
+  it('returns explicit service errors instead of simulated discovery or carts', async () => {
     const agent = request.agent(app);
+    await agent.post('/api/session/bootstrap');
 
-    // 1. Bootstrap anonymous session
-    const boot = await agent.post('/api/session/bootstrap');
-    expect(boot.status).toBe(200);
-    expect(boot.body.isNew).toBe(true);
+    const discovery = await agent.get('/api/food/discover?q=pizza&addressId=addr-live');
+    expect(discovery.status).toBe(503);
+    expect(discovery.body.error).toBe('SWIGGY_MCP_UNAVAILABLE');
+    expect(discovery.body.message).toMatch(/disabled/i);
 
-    // 2. Onboarding
-    const onboard = await agent.post('/api/session/onboarding').send({
-      name: 'Riya Verma',
-      college: 'IIIT Campus',
-      hostelType: 'Hostel',
-      location: 'Gate 2, Knowledge Park',
-      defaultBudgetInr: 150,
-      dietaryPreference: 'Veg',
-      cuisines: ['North Indian', 'South Indian'],
-      spiceLevel: 'Medium',
-      analyticsConsent: true,
-      feedbackConsent: true
+    const cart = await agent.get('/api/cart?addressId=addr-live');
+    expect(cart.status).toBe(503);
+    expect(cart.body.error).toBe('SWIGGY_MCP_UNAVAILABLE');
+
+    const address = await agent.get('/api/swiggy/addresses');
+    expect(address.status).toBe(503);
+    expect(address.body.error).toBe('SWIGGY_MCP_UNAVAILABLE');
+  });
+
+  it('blocks order placement without explicit user confirmation and a fresh review', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/session/bootstrap');
+
+    const unconfirmed = await agent.post('/api/orders').send({
+      addressId: 'addr-live',
+      confirmationId: '00000000-0000-4000-8000-000000000001',
+      paymentMethod: 'Cash',
+      confirmedByUser: false
     });
-    expect(onboard.status).toBe(200);
-    expect(onboard.body.profile.name).toBe('Riya Verma');
+    expect(unconfirmed.status).toBe(400);
 
-    // 3. Mess Menu CRUD
-    const addMenu = await agent.post('/api/mess-menu/items').send({
-      dayOfWeek: 'Monday',
-      mealType: 'Dinner',
-      name: 'Mix Veg Special',
-      category: 'Main',
-      isVeg: true,
-      caloriesEst: 250
+    const withoutReview = await agent.post('/api/orders').send({
+      addressId: 'addr-live',
+      confirmationId: '00000000-0000-4000-8000-000000000001',
+      paymentMethod: 'Cash',
+      confirmedByUser: true
     });
-    expect(addMenu.status).toBe(201);
-    const createdItemId = addMenu.body.item.id;
+    expect(withoutReview.status).toBe(409);
+    expect(withoutReview.body.error).toBe('ORDER_REVIEW_EXPIRED');
+  });
 
-    const editMenu = await agent.put(`/api/mess-menu/items/${createdItemId}`).send({
-      name: 'Mix Veg & Paneer'
-    });
-    expect(editMenu.status).toBe(200);
-    expect(editMenu.body.item.name).toBe('Mix Veg & Paneer');
-
-    const delMenu = await agent.delete(`/api/mess-menu/items/${createdItemId}`);
-    expect(delMenu.status).toBe(200);
-
-    // 4. Skip Meal (Dinner, ₹150 budget)
-    const skipRes = await agent.post('/api/skips').send({
-      mealType: 'Dinner',
-      reason: 'repetition',
-      notes: 'Same dal again',
+  it('does not store a client-supplied demo marker on real meal-skip records', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/session/bootstrap');
+    const response = await agent.post('/api/skips').send({
+      mealType: 'Lunch',
+      reason: 'taste',
+      notes: '',
       budgetInr: 150,
       isDemo: true
     });
-    expect(skipRes.status).toBe(201);
-    const skipId = skipRes.body.skip.id;
 
-    // 5. Discover food within ₹150 budget & Veg
-    const discover = await agent.get('/api/food/discover?budget=150&dietary=Veg&mealType=Dinner');
-    expect(discover.status).toBe(200);
-    expect(discover.body.isSimulated).toBe(true);
-    expect(discover.body.items.length).toBeGreaterThan(0);
-    for (const item of discover.body.items) {
-      expect(item.priceInr).toBeLessThanOrEqual(150);
-      expect(item.isVeg).toBe(true);
-    }
+    expect(response.status).toBe(201);
+    expect(response.body.skip).not.toHaveProperty('isDemo');
+    const row = db.prepare('SELECT is_demo FROM meal_skips').get() as { is_demo: number };
+    expect(row.is_demo).toBe(0);
+  });
 
-    // 6. Cart operations & coupon
-    const chosenId = discover.body.items[0].id;
-    const cartAdd = await agent.post('/api/cart/items').send({
-      foodItemId: chosenId,
-      quantity: 1
+  it('enforces Swiggy’s documented ₹1,000 order limit against the live cart total', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/session/bootstrap');
+    vi.spyOn(provider, 'callMcpTool').mockImplementation(async (_studentId, name) => {
+      if (name === 'get_food_cart') {
+        return { data: { items: [{ menu_item_id: 'live-id' }], pricing: { to_pay: 1000.01 } } };
+      }
+      throw new Error(`Unexpected tool: ${name}`);
     });
-    expect(cartAdd.status).toBe(200);
-    expect(cartAdd.body.cart.items.length).toBe(1);
 
-    const couponRes = await agent.post('/api/cart/coupon').send({ couponCode: 'MESSGAP25' });
-    expect(couponRes.status).toBe(200);
+    const response = await agent.post('/api/orders/prepare').send({ addressId: 'live-address' });
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe('SWIGGY_ORDER_LIMIT_EXCEEDED');
+  });
 
-    // 7. Reject order without explicit user confirmation
-    const unconfirmedOrder = await agent.post('/api/orders').send({
-      deliveryAddress: 'Hostel Gate 2',
-      paymentMethod: 'Demo UPI',
-      skipId,
-      confirmedByUser: false
+  it('allows checkout preparation at the documented ₹1,000 order limit', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/session/bootstrap');
+    vi.spyOn(provider, 'callMcpTool').mockImplementation(async (_studentId, name) => {
+      if (name === 'get_food_cart') {
+        return { data: { items: [{ menu_item_id: 'live-id' }], pricing: { to_pay: 1000 } } };
+      }
+      if (name === 'get_payment_options') return { allMethods: [] };
+      throw new Error(`Unexpected tool: ${name}`);
     });
-    expect(unconfirmedOrder.status).toBe(400);
 
-    // 8. Place order with explicit confirmation
-    const confirmedOrder = await agent.post('/api/orders').send({
-      deliveryAddress: 'Hostel Gate 2',
-      paymentMethod: 'Demo UPI',
-      skipId,
+    const response = await agent.post('/api/orders/prepare').send({ addressId: 'live-address' });
+    expect(response.status).toBe(200);
+    expect(response.body.confirmationId).toBeDefined();
+  });
+
+  it('keeps UPI orders pending until a throttled successful payment check is confirmed', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/session/bootstrap');
+    const cart = {
+      data: {
+        items: [{ menu_item_id: 'live-id', quantity: 1 }],
+        pricing: { to_pay: 500 }
+      }
+    };
+    const paymentOptions = {
+      allMethods: [{ id: 'gpay', groupName: 'UPI' }]
+    };
+    const placeOrder = vi.spyOn(provider, 'callMcpTool').mockImplementation(async (_studentId, name) => {
+      if (name === 'get_food_cart') return cart;
+      if (name === 'get_payment_options') return paymentOptions;
+      if (name === 'place_food_order') {
+        return {
+          orderId: 'live-order-id',
+          paasId: 'live-payment-id',
+          addressId: 'live-address',
+          cartId: 'live-cart-id',
+          status: 'PENDING_PAYMENT',
+          normalizedStatus: 'pending',
+          pollingIntervalInMs: 1000,
+          maxTimeToPollForInMs: 60000,
+          bridgeUrl: 'https://pay.swiggy.com/opaque'
+        };
+      }
+      if (name === 'check_payment_status') {
+        return {
+          orderId: 'live-order-id',
+          status: 'success',
+          terminal: true,
+          isTerminalSuccess: true,
+          isTerminalFailure: false,
+          confirmed: false
+        };
+      }
+      if (name === 'confirm_order') {
+        return { orderId: 'live-order-id', result: 'success' };
+      }
+      throw new Error(`Unexpected tool: ${name}`);
+    });
+
+    const prepared = await agent.post('/api/orders/prepare').send({ addressId: 'live-address' });
+    expect(prepared.status).toBe(200);
+    const placed = await agent.post('/api/orders').send({
+      addressId: 'live-address',
+      confirmationId: prepared.body.confirmationId,
+      paymentMethod: 'UPI',
+      intentApp: 'gpay',
       confirmedByUser: true
     });
-    expect(confirmedOrder.status).toBe(201);
-    expect(confirmedOrder.body.order.isSimulated).toBe(true);
-    expect(confirmedOrder.body.order.status).toBe('CONFIRMED');
+    expect(placed.status).toBe(202);
+    expect(placed.body.order.status).toBe('PENDING_PAYMENT');
+    expect(placeOrder.mock.calls.filter(([, name]) => name === 'place_food_order')).toHaveLength(1);
 
-    const orderId = confirmedOrder.body.order.id;
-    const advanced = await agent.post(`/api/orders/${orderId}/advance`);
-    expect(advanced.status).toBe(200);
-    expect(advanced.body.order.status).toBe('PREPARING');
+    const pending = await agent.get('/api/orders/pending-payment');
+    expect(pending.body.payments[0].orderId).toBe('live-order-id');
+    const tooEarly = await agent.post('/api/orders/live-order-id/payment-status');
+    expect(tooEarly.status).toBe(429);
+    expect(tooEarly.body.error).toBe('PAYMENT_POLL_TOO_EARLY');
 
-    // 9. Cross-user isolation check
-    const otherAgent = request.agent(app);
-    await otherAgent.post('/api/session/bootstrap');
-    const otherOrderRead = await otherAgent.get(`/api/orders/${orderId}`);
-    expect(otherOrderRead.status).toBe(404);
+    await new Promise((resolve) => setTimeout(resolve, 1010));
+    const checked = await agent.post('/api/orders/live-order-id/payment-status');
+    expect(checked.status).toBe(200);
+    expect(checked.body.confirmedOrder.result).toBe('success');
+    expect(placeOrder.mock.calls.filter(([, name]) => name === 'confirm_order')).toHaveLength(1);
 
-    // 10. Privacy export & account deletion
-    const exported = await agent.get('/api/privacy/export');
-    expect(exported.status).toBe(200);
-    expect(exported.body.profile.name).toBe('Riya Verma');
-    expect(exported.body.orders.length).toBe(1);
-    expect(exported.body.mealSkips.length).toBe(1);
+    const repeatedPlacement = await agent.post('/api/orders').send({
+      addressId: 'live-address',
+      confirmationId: prepared.body.confirmationId,
+      paymentMethod: 'UPI',
+      intentApp: 'gpay',
+      confirmedByUser: true
+    });
+    expect(repeatedPlacement.status).toBe(409);
+    expect(placeOrder.mock.calls.filter(([, name]) => name === 'place_food_order')).toHaveLength(1);
+  });
 
-    const deleted = await agent.delete('/api/privacy/account');
-    expect(deleted.status).toBe(200);
-    expect(deleted.body.deleted).toBe(true);
-
-    // Session should now be unauthorized
-    const afterDelete = await agent.get('/api/profile');
-    expect(afterDelete.status).toBe(401);
+  it('does not allow bypassing the reviewed checkout endpoint for place_food_order', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/session/bootstrap');
+    for (const name of ['place_food_order', 'check_payment_status', 'confirm_order']) {
+      const response = await agent.post('/api/swiggy/tools').send({
+        name,
+        arguments: { addressId: 'addr-live' }
+      });
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe('ORDER_CONFIRMATION_REQUIRED');
+    }
   });
 });

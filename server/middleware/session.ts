@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type Database from 'better-sqlite3';
 import type { AppConfig } from '../config.js';
-import { seedDefaultMessMenusForStudent } from '../db/seed.js';
 
 export const SESSION_COOKIE_NAME = 'mg_session';
 const SESSION_TTL_DAYS = 30;
@@ -69,13 +68,13 @@ export function createAnonymousStudent(db: Database.Database): string {
       `INSERT INTO student_profiles (
         id, name, college, hostel_type, location, default_budget_inr,
         dietary_preference, is_demo_profile, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
     ).run(
       studentId,
-      'Campus Student',
-      'Demo Institute of Technology',
+      'Student',
+      '',
       'Hostel',
-      'Knowledge Park, Greater Noida',
+      '',
       150,
       'Veg',
       now,
@@ -90,8 +89,8 @@ export function createAnonymousStudent(db: Database.Database): string {
     ).run(
       `pref-${crypto.randomUUID()}`,
       studentId,
-      JSON.stringify(['North Indian', 'South Indian']),
-      JSON.stringify(['Dinner', 'Lunch']),
+      JSON.stringify([]),
+      JSON.stringify([]),
       now
     );
 
@@ -100,8 +99,6 @@ export function createAnonymousStudent(db: Database.Database): string {
         id, student_id, analytics_consent, feedback_consent, meal_rating, private_note, created_at, updated_at
       ) VALUES (?, ?, 0, 0, NULL, '', ?, ?)`
     ).run(`cons-${crypto.randomUUID()}`, studentId, now, now);
-
-    seedDefaultMessMenusForStudent(db, studentId);
   });
 
   tx();

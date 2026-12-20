@@ -57,8 +57,7 @@ export const SkipMealModal: React.FC<SkipMealModalProps> = ({
         mealType,
         reason,
         notes,
-        budgetInr: Math.round(effectiveBudget),
-        isDemo: true
+        budgetInr: Math.round(effectiveBudget)
       });
       notify(`Logged ${mealType} skip with ₹${res.skip.budgetInr} Plan B budget.`, 'success');
       onCompleted(res.skip.id, res.skip.budgetInr, mealType);

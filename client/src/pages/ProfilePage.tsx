@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { User, PlugZap, Check, Shield } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { User, PlugZap, Check, Shield, LogIn, LogOut } from 'lucide-react';
 import { api } from '../api';
 import { useApp } from '../context/AppContext';
 
@@ -12,7 +12,7 @@ const CUISINES = [
 ];
 
 export const ProfilePage: React.FC = () => {
-  const { profile, setProfile, swiggyStatus, setActiveBudgetInr, notify } = useApp();
+  const { profile, setProfile, swiggyStatus, setActiveBudgetInr, notify, refreshSession } = useApp();
 
   const [name, setName] = useState(profile?.name || '');
   const [college, setCollege] = useState(profile?.college || '');
@@ -31,6 +31,37 @@ export const ProfilePage: React.FC = () => {
     profile?.preferences.spiceLevel || 'Medium'
   );
   const [saving, setSaving] = useState(false);
+  const [authWorking, setAuthWorking] = useState(false);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('swiggy') === 'connected') {
+      void refreshSession();
+    }
+  }, [refreshSession]);
+
+  const handleConnectSwiggy = async () => {
+    setAuthWorking(true);
+    try {
+      const { authorizeUrl } = await api.startSwiggyOAuth();
+      window.location.assign(authorizeUrl);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not start Swiggy authorization.', 'error');
+      setAuthWorking(false);
+    }
+  };
+
+  const handleDisconnectSwiggy = async () => {
+    setAuthWorking(true);
+    try {
+      await api.disconnectSwiggy();
+      await refreshSession();
+      notify('Swiggy account disconnected.', 'info');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Swiggy logout could not be completed.', 'error');
+    } finally {
+      setAuthWorking(false);
+    }
+  };
 
   const toggleCuisine = (c: string) => {
     setCuisines((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]));
@@ -226,13 +257,13 @@ export const ProfilePage: React.FC = () => {
           <div className="flex justify-between">
             <span className="text-slate-500">Active Mode</span>
             <span className="font-bold text-[#EA580C]">
-              {swiggyStatus?.modeLabel ?? 'Demo Mode (Simulated)'}
+              {swiggyStatus?.modeLabel ?? 'Swiggy MCP unavailable'}
             </span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">MCP Enabled</span>
             <span className="font-semibold text-[#0F172A]">
-              {swiggyStatus?.enabled ? 'Yes' : 'No (Default)'}
+              {swiggyStatus?.configured ? 'Ready' : 'Not configured'}
             </span>
           </div>
           <div className="flex justify-between">
@@ -243,16 +274,46 @@ export const ProfilePage: React.FC = () => {
           </div>
         </div>
 
+        {swiggyStatus?.message && (
+          <p role="alert" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
+            {swiggyStatus.message}
+          </p>
+        )}
+
         <p className="text-xs text-slate-600 leading-relaxed">
-          By default, Mess Gap runs in <strong>Demo Mode</strong> using local simulated restaurants
-          and orders so no credentials are needed. When <code>SWIGGY_MCP_ENABLED=true</code> and
-          OAuth 2.1 PKCE is authorized, tokens remain strictly on the backend.
+          Food search, menus, cart, coupons, payments, orders, and tracking use Swiggy MCP production
+          tools only. No sample restaurants, menu items, prices, carts, or orders are substituted.
+          OAuth tokens are encrypted in the configured SQLite database and stay on the backend.
         </p>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          {!swiggyStatus?.authenticated ? (
+            <button
+              type="button"
+              onClick={() => void handleConnectSwiggy()}
+              disabled={!swiggyStatus?.configured || authWorking}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF6B2C] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              <LogIn className="h-4 w-4" />
+              {authWorking ? 'Connecting...' : 'Connect Swiggy'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleDisconnectSwiggy()}
+              disabled={authWorking}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold disabled:opacity-50"
+            >
+              <LogOut className="h-4 w-4" />
+              {authWorking ? 'Disconnecting...' : 'Disconnect Swiggy'}
+            </button>
+          )}
+        </div>
 
         <div className="flex items-start gap-2 text-[11px] text-slate-500 pt-1">
           <Shield className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
           <span>
-            Endpoint: <code>https://mcp.swiggy.com/food</code> (JSON-RPC 2.0 / Bearer token).
+            Production Streamable HTTP endpoint: <code>https://mcp.swiggy.com/food</code>.
           </span>
         </div>
       </aside>

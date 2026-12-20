@@ -6,13 +6,12 @@ import {
   Compass,
   Clock,
   IndianRupee,
-  ArrowRight,
   UtensilsCrossed
 } from 'lucide-react';
 import { api } from '../api';
 import { useApp } from '../context/AppContext';
 import { SkipMealModal } from '../components/SkipMealModal';
-import type { MealSkip, MealType, MessMenu, OrderRecord } from '../types';
+import type { MealSkip, MealType, MessMenu } from '../types';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MEAL_TYPES: MealType[] = ['Breakfast', 'Lunch', 'Snacks', 'Dinner'];
@@ -32,7 +31,6 @@ export const DashboardPage: React.FC = () => {
   const [selectedDay, setSelectedDay] = useState(todayName);
   const [menus, setMenus] = useState<MessMenu[]>([]);
   const [skips, setSkips] = useState<MealSkip[]>([]);
-  const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [skipModalOpen, setSkipModalOpen] = useState(false);
 
@@ -41,15 +39,13 @@ export const DashboardPage: React.FC = () => {
     async function load() {
       setLoading(true);
       try {
-        const [menuRes, skipRes, orderRes] = await Promise.all([
+        const [menuRes, skipRes] = await Promise.all([
           api.getMessMenus(selectedDay),
-          api.getSkips(),
-          api.getOrders()
+          api.getSkips()
         ]);
         if (!active) return;
         setMenus(menuRes.menus);
         setSkips(skipRes.skips);
-        setOrders(orderRes.orders);
       } finally {
         if (active) setLoading(false);
       }
@@ -68,7 +64,7 @@ export const DashboardPage: React.FC = () => {
       <section className="bg-white rounded-3xl p-6 border border-orange-100 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <span className="text-xs font-semibold uppercase tracking-wider text-[#EA580C]">
-            {profile?.hostelType || 'Hostel'} • {profile?.location || 'Campus'}
+            {profile?.hostelType || 'Hostel'} • {profile?.location || 'Set your delivery location in Profile'}
           </span>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F172A] mt-0.5">
             Hey {profile?.name || 'Student'}, what’s the plan for {activeMealType}?
@@ -248,35 +244,12 @@ export const DashboardPage: React.FC = () => {
             </Link>
           </div>
 
-          {skips.length === 0 && orders.length === 0 ? (
+          {skips.length === 0 ? (
             <div className="rounded-2xl bg-[#FFF9F2] p-5 border border-orange-100 text-sm text-slate-600">
-              No skips or orders yet. Skip a meal or try the Guided Demo Journey to see your
-              activity here.
+              No skipped meals yet. Live Swiggy orders are available from Order History after connecting your account.
             </div>
           ) : (
             <div className="space-y-3">
-              {orders.slice(0, 3).map((ord) => (
-                <Link
-                  key={ord.id}
-                  to={`/orders/${ord.id}`}
-                  className="block rounded-2xl p-3.5 bg-[#FFF9F2] border border-orange-100 hover:border-orange-300 transition-colors"
-                >
-                  <div className="flex items-center justify-between text-xs font-semibold">
-                    <span className="text-[#EA580C]">
-                      {ord.isSimulated ? 'Simulated Order' : 'Order'} • {ord.status}
-                    </span>
-                    <span className="text-[#0F172A]">₹{ord.totalInr}</span>
-                  </div>
-                  <div className="text-sm font-bold text-[#0F172A] mt-1">{ord.restaurantName}</div>
-                  <div className="text-xs text-slate-500 flex items-center justify-between mt-1">
-                    <span>{ord.items.length} item(s)</span>
-                    <span className="inline-flex items-center gap-1 text-[#0F172A] font-medium">
-                      Track <ArrowRight className="w-3 h-3" />
-                    </span>
-                  </div>
-                </Link>
-              ))}
-
               {skips.slice(0, 3).map((sk) => (
                 <div
                   key={sk.id}
@@ -305,11 +278,11 @@ export const DashboardPage: React.FC = () => {
         messMenuId={selectedMenu?.id}
         menuTitle={selectedMenu?.title}
         onClose={() => setSkipModalOpen(false)}
-        onCompleted={(skipId, budgetInr, mealType) => {
+        onCompleted={(skipId, budgetInr, _mealType) => {
           setSkipModalOpen(false);
           setActiveSkipId(skipId);
           setActiveBudgetInr(budgetInr);
-          navigate(`/discover?budget=${budgetInr}&mealType=${mealType}`);
+          navigate('/discover');
         }}
       />
     </div>

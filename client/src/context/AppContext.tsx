@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api } from '../api';
-import type { CartSummary, MealType, StudentProfile, SwiggyStatus } from '../types';
+import type { MealType, StudentProfile, SwiggyFoodCart, SwiggyStatus } from '../types';
 
 interface ToastMessage {
   id: string;
@@ -10,7 +10,7 @@ interface ToastMessage {
 
 interface AppContextValue {
   profile: StudentProfile | null;
-  cart: CartSummary | null;
+  cart: SwiggyFoodCart | null;
   swiggyStatus: SwiggyStatus | null;
   loading: boolean;
   activeSkipId: string | null;
@@ -20,9 +20,9 @@ interface AppContextValue {
   setActiveBudgetInr: (budget: number) => void;
   setActiveMealType: (meal: MealType) => void;
   refreshSession: () => Promise<void>;
-  refreshCart: () => Promise<void>;
+  refreshCart: (addressId?: string) => Promise<void>;
   setProfile: React.Dispatch<React.SetStateAction<StudentProfile | null>>;
-  setCart: React.Dispatch<React.SetStateAction<CartSummary | null>>;
+  setCart: React.Dispatch<React.SetStateAction<SwiggyFoodCart | null>>;
   notify: (text: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -30,7 +30,7 @@ const AppContext = createContext<AppContextValue | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [profile, setProfile] = useState<StudentProfile | null>(null);
-  const [cart, setCart] = useState<CartSummary | null>(null);
+  const [cart, setCart] = useState<SwiggyFoodCart | null>(null);
   const [swiggyStatus, setSwiggyStatus] = useState<SwiggyStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeSkipId, setActiveSkipId] = useState<string | null>(null);
@@ -46,13 +46,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 3500);
   }, []);
 
-  const refreshCart = useCallback(async () => {
-    try {
-      const { cart: nextCart } = await api.getCart();
-      setCart(nextCart);
-    } catch {
-      // ignore if session deleted
+  const refreshCart = useCallback(async (addressId?: string) => {
+    if (!addressId) {
+      setCart(null);
+      return;
     }
+    const { cart: nextCart } = await api.getCart(addressId);
+    setCart(nextCart);
   }, []);
 
   const refreshSession = useCallback(async () => {
@@ -62,8 +62,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setProfile(res.profile);
       setSwiggyStatus(res.swiggyStatus);
       setActiveBudgetInr(res.profile.defaultBudgetInr || 150);
-      const cartRes = await api.getCart();
-      setCart(cartRes.cart);
+      setCart(null);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to initialize session', 'error');
     } finally {

@@ -19,7 +19,7 @@ export const Layout: React.FC = () => {
   const { cart, swiggyStatus } = useApp();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const cartCount = cart?.items.reduce((sum, i) => sum + i.quantity, 0) ?? 0;
+  const cartCount = cart?.data?.items?.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
 
   const navItems = [
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -43,7 +43,7 @@ export const Layout: React.FC = () => {
                 Mess Gap
               </span>
               <span className="hidden sm:inline-block ml-2 text-[11px] font-medium px-2 py-0.5 rounded-full bg-orange-50 text-[#EA580C] border border-orange-200">
-                {swiggyStatus?.modeLabel ?? 'Demo Mode (Simulated)'}
+                {swiggyStatus?.modeLabel ?? 'Swiggy MCP unavailable'}
               </span>
             </div>
           </Link>
@@ -133,8 +133,8 @@ export const Layout: React.FC = () => {
               Mess Gap — Know the meal. Choose your Plan B.
             </p>
             <p>
-              Concept prototype for Swiggy Food for Thought 2.0. Not an official Swiggy product.
-              Demo restaurants, offers & orders are simulated when Live Swiggy MCP is disabled.
+              Mess Gap is an independent student meal-planning app. Orders and food data are provided
+              by Swiggy MCP when production access is configured.
             </p>
           </div>
           <div className="flex items-center gap-4">

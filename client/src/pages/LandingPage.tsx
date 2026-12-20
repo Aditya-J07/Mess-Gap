@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowRight,
-  PlayCircle,
   ShieldCheck,
   Utensils,
   Wallet,
@@ -10,59 +9,8 @@ import {
   CheckCircle2,
   Info
 } from 'lucide-react';
-import { api } from '../api';
-import { useApp } from '../context/AppContext';
 
 export const LandingPage: React.FC = () => {
-  const navigate = useNavigate();
-  const { setActiveBudgetInr, setActiveMealType, setActiveSkipId, refreshCart, notify } = useApp();
-  const [runningDemo, setRunningDemo] = useState(false);
-
-  const handleTryDemoJourney = async () => {
-    setRunningDemo(true);
-    try {
-      await api.bootstrapSession();
-      // Step 1: Log sample Dinner skip with ₹150 budget
-      const skipRes = await api.createSkip({
-        mealType: 'Dinner',
-        reason: 'repetition',
-        notes: 'Guided Demo Journey: Skipping repetitive hostel dinner',
-        budgetInr: 150,
-        isDemo: true
-      });
-      setActiveSkipId(skipRes.skip.id);
-      setActiveBudgetInr(150);
-      setActiveMealType('Dinner');
-
-      // Step 2: Discover dinner alternatives within ₹150
-      const discovery = await api.discoverFood({
-        budget: 150,
-        mealType: 'Dinner'
-      });
-
-      // Step 3: Add a popular ₹150-budget item to cart (student still confirms checkout!)
-      const chosen =
-        discovery.items.find((i) => i.id === 'food-paneer-bhurji-roti') || discovery.items[0];
-
-      if (chosen) {
-        await api.clearCart();
-        await api.addToCart(chosen.id, 1);
-        await refreshCart();
-        notify(
-          `Demo Journey ready: Dinner skipped (₹150 budget) and "${chosen.name}" added to cart. Review & confirm checkout!`,
-          'success'
-        );
-        navigate('/cart?demo=1');
-      } else {
-        navigate('/discover?budget=150&mealType=Dinner');
-      }
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Demo journey failed to start', 'error');
-    } finally {
-      setRunningDemo(false);
-    }
-  };
-
   return (
     <div className="space-y-12 pb-8">
       {/* Hero */}
@@ -91,16 +39,6 @@ export const LandingPage: React.FC = () => {
                 Get Started
                 <ArrowRight className="w-4 h-4" />
               </Link>
-
-              <button
-                type="button"
-                onClick={handleTryDemoJourney}
-                disabled={runningDemo}
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 font-semibold text-sm sm:text-base transition-colors disabled:opacity-60"
-              >
-                <PlayCircle className="w-5 h-5 text-[#FF6B2C]" />
-                {runningDemo ? 'Preparing Demo Journey...' : 'Try Demo Journey'}
-              </button>
 
               <Link
                 to="/dashboard"
@@ -159,7 +97,7 @@ export const LandingPage: React.FC = () => {
             {
               icon: CheckCircle2,
               title: '4. Confirm & Track',
-              desc: 'Review your cart, explicitly confirm checkout, and track your simulated or live order.'
+              desc: 'Review live Swiggy cart totals, confirm explicitly, and track orders with Swiggy.'
             }
           ].map((step) => {
             const Icon = step.icon;
